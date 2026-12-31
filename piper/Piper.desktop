@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Piper (muted)
+Comment=Voice control for the Niri desktop
+Exec=piper --muted
+Icon=audio-input-microphone
+Terminal=false
+Categories=Utility;Accessibility;
+StartupNotify=false

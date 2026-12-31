@@ -1,0 +1,14 @@
+{
+  "type": "session.init",
+  "payload": {
+    "fc_duplex": true,
+    "generate_audio": false,
+    "system": {
+      "segments": [{"kind":"text","text":"When the standalone request arrives, call piper_focus once with app=volume and display=selected."}],
+      "tools": [{"type":"function","function":{
+        "name":"piper_focus","description":"Focus the virtual Volume Control window.",
+        "parameters":{"type":"object","properties":{"app":{"type":"string"},"display":{"type":"string"}},"required":["app","display"]}
+      }}]
+    }
+  }
+}

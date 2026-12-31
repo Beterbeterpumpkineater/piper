@@ -1,0 +1,57 @@
+namespace piperqa
+
+// Private protocol fixture: timestamps use CLOCK_MONOTONIC, just as the adapter does.
+// A negative offset is simulated with a stale fixed timestamp. No microphone dependency.
+priv fn frame(s:str,ns:u64)->str{
+    "[\"utterance\",${ns}e-9,\"$s\"]\n"
+}
+priv fn sequence()->Vec<str>{
+    ["check the box", "Piper check the box", "Piper check the box and type error",
+     "Hey Piper, dictate Alpha.", "Piper check the box", "Okay Piper, dictate beta.",
+     "Piper undo", "Piper uncheck the box", "Piper stop listening", "Piper dictate leaked"]
+}
+priv fn emit(mode:str)->u8 needs{std.sys.Clock,std.sys.Stdio}{
+    if mode!="commands" && mode!="idle" && mode!="manual" && mode!="burst" {return 2}
+    std.sys.Stdio.write_out("[\"ready\"]\n") catch{std.sys.IoError{..}=>return 3}
+    std.sys.Clock.sleep(std.time.millis(500))
+    if mode=="commands" {
+        let steps=sequence()
+        for i in 0..steps.len(){
+            let ns=if i==1{1}else{std.sys.Clock.now()}
+            std.sys.Stdio.write_out(frame(steps[i],ns)) catch{std.sys.IoError{..}=>return 3}
+            std.sys.Clock.sleep(std.time.millis(450))
+        }
+    }
+    if mode=="burst" {
+        let ns=std.sys.Clock.now()
+        let two=frame("Piper dictate leak",ns)
+        two.push(frame("Piper check the box",ns+1))
+        std.sys.Stdio.write_out(two) catch{std.sys.IoError{..}=>return 3}
+    }
+    // A normal run must be terminated by the panel, not by this fallback.
+    std.sys.Clock.sleep(std.time.millis(26000))
+    4
+}
+priv fn observed(mode:str,changes:str)->bool{
+    if mode=="commands"{return changes=="text:Alpha.|checked|text:Alpha. beta.|text:Alpha.|unchecked"}
+    (mode=="idle" || mode=="manual" || mode=="burst") && changes.is_empty()
+}
+test "ordered independent events only" {
+    assert(observed("commands","text:Alpha.|checked|text:Alpha. beta.|text:Alpha.|unchecked"))
+    assert(!observed("commands","text:Alpha.|checked|text:Alpha. beta.|text:Alpha.|unchecked|checked"))
+    assert(!observed("commands","text:Alpha.|checked|unchecked"))
+    assert(!observed("burst","checked"))
+    assert(observed("idle",""))
+    assert(!observed("unspecified",""))
+}
+test "timestamp round trip shape"{
+    assert(frame("hello",1123000000)=="[\"utterance\",1123000000e-9,\"hello\"]\n")
+}
+pub fn main()->u8{
+    provide{std.sys.Host}{
+        let args=std.os.args()
+        if args.len()==1{return emit(args[0])}
+        if args.len()==3 && args[0]=="verify" && observed(args[1],args[2]){return 0}
+        2
+    }
+}

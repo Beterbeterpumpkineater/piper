@@ -1,0 +1,1 @@
+Package{name:"skydiveintent",entry:"skydiveintent.main",caps:[.Stdio,.Env]}

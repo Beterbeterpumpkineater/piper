@@ -1,0 +1,200 @@
+namespace piperunified
+priv fn literal(s:str,max:u64)->bool {
+    if s.is_empty() || s.len()>max || s.starts_with(" ") || s.ends_with(" ") || s.contains("  "){return false}
+    for i in 0..s.len(){
+        let c=s.byte(i)
+        if !(c>=97 && c<=122 || c>=65 && c<=90 || c>=48 && c<=57 || c==32 || c==45 || c==39 || c==46 || c==44 || c==33 || c==63){return false}
+    }
+    true
+}
+// Only the existing finite control grammar accepts courtesy suffixes and
+// articles. Never strip apparent filler from a literal or from a search.
+priv fn navigation(body:str)->str {
+    let s=body.clone()
+    if s.ends_with(", please"){s=s[0..s.len()-8].clone()}
+    else if s.ends_with(" please"){s=s[0..s.len()-7].clone()}
+    if s=="move settings to the next workspace" || s=="move settings to next workspace" || s=="move system settings to the next workspace"{return "settings-next"}
+    if s=="move settings back" || s=="bring settings back" || s=="move system settings back"{return "settings-back"}
+    let switching=s.starts_with("switch to ")
+    let opening=s.starts_with("open ") || s.starts_with("go to ")
+    let showing=s.starts_with("show ")
+    if switching || opening || showing {
+        let offset:u64=if switching{10}else if s.starts_with("go to "){6}else{5}
+        let name=s[offset..s.len()].clone()
+        if name.starts_with("the "){name=name[4..name.len()].clone()}
+        if switching || opening {
+            if name=="settings" || name=="system settings"{return "settings"}
+            if name=="volume control"{return "volume"}
+        }
+        if opening || showing {
+            if name=="accessibility"{return "accessibility"}
+            if name=="fonts" || name=="text and fonts"{return "fonts"}
+        }
+    }
+    if s=="scroll to top" || s=="scroll to the top" || s=="go to top" || s=="go to the top" || s=="scroll to the top of this page" || s=="scroll to the top of the page" {return "top"}
+    if s=="scroll to bottom" || s=="scroll to the bottom" || s=="go to bottom" || s=="go to the bottom" || s=="scroll to the bottom of this page" || s=="scroll to the bottom of the page" {return "bottom"}
+    ""
+}
+priv fn command(p:str,voice:bool)->str {
+    let s=p.clone()
+    if s=="stop" || s=="mute" || s=="stop listening" {return "stop"}
+    if s.starts_with("piper "){s=s[6..s.len()].clone()}
+    else if s.starts_with("hey piper "){s=s[10..s.len()].clone()}
+    else if s.starts_with("okay piper "){s=s[11..s.len()].clone()}
+    else if voice && s=="piper"{return ""}
+    if s=="stop" || s=="mute" || s=="stop listening" || s=="please stop" || s=="please stop listening" || s=="stop listening please" || s=="stop listening, please" || s=="stop please" || s=="stop, please" {return "stop"}
+    if s.starts_with("please "){s=s[7..s.len()].clone()}
+    if s=="clear search" || s=="clear the search" {return "clear"}
+    if s=="undo" || s=="undo that" {return "undo"}
+    if s=="check the box" || s=="check box" {return "check"}
+    if s=="uncheck the box" || s=="uncheck box" {return "uncheck"}
+    if s.starts_with("search for "){
+        let q=s[11..s.len()]
+        if literal(q,64){return "search $q"}
+    }
+    if s.starts_with("type "){
+        let q=s[5..s.len()]
+        if literal(q,120){return "type $q"}
+    }
+    if s.starts_with("dictate "){
+        let q=s[8..s.len()]
+        if literal(q,120){return "type $q"}
+    }
+    navigation(s)
+}
+priv fn expired(mode:str,age:u64)->bool {
+    mode=="text" && age>2500
+}
+priv fn lease(mode:str,approved:bool,visible:bool,age:u64,fresh:bool)->bool{
+    approved && visible && fresh && (mode=="voice" || mode=="text") && !expired(mode,age)
+}
+test "navigation stays exact and leaves literal data intact" {
+    assert(command("piper switch to the settings",true)=="settings")
+    assert(command("piper please switch to the system settings",true)=="settings")
+    assert(command("piper open the volume control, please",true)=="volume")
+    assert(command("piper go to the accessibility please",true)=="accessibility")
+    assert(command("piper show the text and fonts",true)=="fonts")
+    assert(command("piper go to the bottom please",true)=="bottom")
+    assert(command("piper please dictate The Settings, please!",true)=="type The Settings, please!")
+    assert(command("piper search for the display please",true)=="search the display please")
+    assert(command("please switch to the settings",true)=="settings")
+    assert(command("piper switch to the settings and open fonts",true)=="")
+    assert(command("piper open setting",true)=="")
+    assert(command("piper open the the settings",true)=="")
+}
+test "one explicit workspace target, no inferred or compound motion" {
+    assert(command("piper move settings to the next workspace",true)=="settings-next")
+    assert(command("hey piper please move system settings to the next workspace",true)=="settings-next")
+    assert(command("move settings to next workspace",false)=="settings-next")
+    assert(command("piper bring settings back, please",true)=="settings-back")
+    assert(command("move settings back",false)=="settings-back")
+    assert(command("move settings back",true)=="settings-back")
+    assert(command("move settings to the next workspace",true)=="settings-next")
+    assert(command("piper move volume control to the next workspace",true)=="")
+    assert(command("piper move settings to the next workspace and open fonts",true)=="")
+    assert(command("piper move it back",true)=="")
+    assert(command("piper move settings to workspace 2",true)=="")
+    assert(command("piper dictate move settings back",true)=="type move settings back")
+}
+test "optional name and whole utterances"{
+    assert(command("piper open fonts",true)=="fonts")
+    assert(command("hey piper scroll to the bottom",true)=="bottom")
+    assert(command("okay piper go to settings",true)=="settings")
+    assert(command("open fonts",true)=="fonts")
+    assert(command("piper search for display 2",true)=="search display 2")
+    assert(command("piper search for x; exit",true)=="")
+    assert(command("piper open settings and open fonts",true)=="")
+    assert(command("dictate hello world",false)=="type hello world")
+    assert(command("piper stop listening",true)=="stop")
+    assert(command("stop",true)=="stop")
+    assert(command("piper scroll to the bottom of this page",true)=="bottom")
+    assert(command("piper type Hello, World!",true)=="type Hello, World!")
+}
+test "persistent voice needs live visible fresh input; typed lease unchanged" {
+    assert(lease("voice",true,true,86400000,true))
+    assert(lease("voice",true,true,75001,true))
+    assert(!lease("voice",false,true,1,true))
+    assert(!lease("voice",true,false,1,true))
+    assert(!lease("voice",true,true,1,false))
+    assert(lease("text",true,true,2500,true))
+    assert(!lease("text",true,true,2501,true))
+}
+// Selecting the in-panel adapter does not launch or authorize a session.
+priv fn route(target:str,mic_off:bool,peer:str,visible:bool)->str{
+    if !mic_off || !visible || peer!="clear"{return ""}
+    if target=="skydive"{return "in-panel"}
+    ""
+}
+// Release only the original bounded query, not a locally chosen action.
+// Only exact supported voice requests may leave the local STT process boundary.
+priv fn query(raw:str,voice:bool)->str{
+    if command(raw,voice)=="stop"{return "stop"}
+    if !voice{
+        if raw.is_empty() || raw.len()>120{return ""}
+        for i in 0..raw.len(){
+            let byte=raw.byte(i)
+            if byte<32 || byte>126{return ""}
+        }
+        return raw.clone()
+    }
+    let s=raw.clone()
+    if s.starts_with("piper "){s=s[6..s.len()].clone()}
+    else if s.starts_with("hey piper "){s=s[10..s.len()].clone()}
+    else if s.starts_with("okay piper "){s=s[11..s.len()].clone()}
+    if s=="focus the audio mixer" || s=="show system preferences" ||
+        s=="send system preferences down one desktop" || s=="restore system preferences" ||
+        s=="switch to settings" || s=="switch to volume control" ||
+        s=="move settings to the next workspace" || s=="move settings back" ||
+        s=="bring the audio mixer on the right into focus"{return s}
+    ""
+}
+test "in-panel only and no automatic mode change" {
+    assert(route("skydive",true,"clear",true)=="in-panel")
+    assert(route("skydive",true,"owned",true)=="")
+    assert(route("skydive",false,"clear",true)=="")
+    assert(route("skydive",true,"clear",false)=="")
+    assert(command("piper switch to skydive",true)=="")
+}
+test "model requests preserve semantic wording and suppress arbitrary data" {
+    assert(command("focus the audio mixer",false)=="")
+    assert(query("focus the audio mixer",false)=="focus the audio mixer")
+    assert(query("focus the audio mixer",true)=="focus the audio mixer")
+    assert(query("focus the audio mixer and open settings",true)=="")
+    assert(query("we should focus the audio mixer",true)=="")
+    assert(query("show system preferences",true)=="show system preferences")
+    assert(query("type secret",true)=="")
+    assert(query("piper focus the audio mixer",true)=="focus the audio mixer")
+    assert(query("piper show system preferences",true)=="show system preferences")
+    assert(query("stop",true)=="stop")
+    assert(query("piper type secret",true)=="")
+    assert(query("A fresh request?",false)=="A fresh request?")
+    assert(query("a\nb",false)=="")
+    assert(query("piper switch to local",true)=="")
+}
+pub fn main()->u8{
+    provide {std.sys.Host} {
+        let a=std.os.args()
+        if a.len()!=5{return 2}
+        if a[0]=="selector" {
+            let action=route(a[1],a[2]=="off",a[3],a[4]=="visible")
+            if action.is_empty(){return 5}
+            std.sys.Stdio.write_out(std.bytes.of_str(action)) catch {std.sys.IoError{..}=>return 2}
+            return 0
+        }
+        let age=std.num.parse_u64(a[3]) catch {std.Malformed{..}=>return 2,std.Overflow{..}=>return 2}
+        // Distinct nonzero results; never echo a rejected phrase.
+        let ask=a[0]=="ask-voice" || a[0]=="ask-text"
+        let mode=if ask{a[0][4..a[0].len()].clone()}else{a[0].clone()}
+        if expired(mode,age){return 4}
+        if !lease(mode,a[1]=="yes",a[2]=="yes",age,a[4]=="yes"){return 5}
+        let b=std.bytes.Bytes.new()
+        let phrase=try{
+            while std.sys.Stdio.read_in(mut b)? > 0 {if b.len()>180{return 3}}
+            b.to_str()?
+        } catch {std.sys.IoError{..}=>return 2,std.Malformed{..}=>return 2}
+        let c=if ask{query(phrase,mode=="voice")}else{command(phrase,mode=="voice")}
+        if c.is_empty(){return 3}
+        std.sys.Stdio.write_out(std.bytes.of_str(c)) catch {std.sys.IoError{..}=>return 2}
+        0
+    }
+}

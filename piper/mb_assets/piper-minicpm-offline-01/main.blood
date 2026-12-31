@@ -1,0 +1,82 @@
+namespace piperfixture
+// One fixture file = one synthetic, already-created FC session.
+// The process cannot access the desktop, network, credentials or microphone.
+priv fn identifier(id:str)->bool {
+    if !id.starts_with("tc_") || id.len()!=9 {return false}
+    for i in 3..id.len() {if id.byte(i)<48 || id.byte(i)>57 {return false}}
+    true
+}
+priv fn string_at(obj:std.json.Value,key:str)->str{
+    let v=obj.get(key) catch {std.NotFound=>return ""}
+    v.as_str() ?? ""
+}
+priv fn action(event:std.json.Value)->str{
+    if event.len()!=3{return ""}
+    let call=event.get("call") catch {std.NotFound=>return ""}
+    if call.len()!=2 || string_at(call,"name")!="piper_focus"{return ""}
+    let supplied=call.get("arguments") catch {std.NotFound=>return ""}
+    let args=if supplied.as_str() is .Some(s) {
+        std.json.Value.parse(s) catch {std.json.Bad{..}=>return ""}
+    } else {supplied.clone()}
+    if args.len()!=2 || string_at(args,"display")!="selected"{return ""}
+    let app=string_at(args,"app")
+    if app=="volume"{return "open volume control"}
+    if app=="settings"{return "open settings"}
+    ""
+}
+priv fn translate(input:str)->str{
+    let seen=Vec.new<str>()
+    let out=""
+    for line in input.lines(){
+        if line.len()>1024{return ""}
+        let e=std.json.Value.parse(line) catch {std.json.Bad{..}=>return ""}
+        let kind=string_at(e,"type")
+        if kind!="response.tool_call.done" && kind!="response.tool_call.abort"{continue}
+        let id=string_at(e,"tool_call_id")
+        if !identifier(id) || seen.contains(id){continue}
+        if seen.len()>=32{return ""}
+        seen.push(id.clone())
+        if kind=="response.tool_call.abort" || e.get_view("error") is .Some(_){continue}
+        let phrase=action(e)
+        if phrase.is_empty(){out.push("$id\tdenied\n")}
+        else {out.push("$id\t$phrase\n")}
+    }
+    out
+}
+test "done only, once; failures and aborted ids cannot be revived" {
+    let done="{\"type\":\"response.tool_call.done\",\"tool_call_id\":\"tc_000001\",\"call\":{\"name\":\"piper_focus\",\"arguments\":{\"app\":\"volume\",\"display\":\"selected\"}}}"
+    let expected="tc_000001\topen volume control\n"
+    assert(translate(done)==expected)
+    assert(translate("$done\n$done")==expected)
+    let delta=done.replace(".done",".delta")
+    assert(translate(delta)=="")
+    assert(translate("$delta\n$done")==expected)
+    let aborted=done.replace(".done",".abort")
+    assert(translate("$aborted\n$done")=="")
+    let bad=done.replace("\"call\":","\"error\":{},\"call\":")
+    assert(translate("$bad\n$done")=="")
+}
+test "strict schema, no free text or duplicate keys" {
+    let done="{\"type\":\"response.tool_call.done\",\"tool_call_id\":\"tc_000002\",\"call\":{\"name\":\"piper_focus\",\"arguments\":{\"app\":\"settings\",\"display\":\"selected\"}}}"
+    let reject="tc_000002\tdenied\n"
+    assert(translate(done)=="tc_000002\topen settings\n")
+    assert(translate(done.replace("settings","terminal"))==reject)
+    assert(translate(done.replace("selected","external"))==reject)
+    assert(translate(done.replace("piper_focus","exec"))==reject)
+    assert(translate(done.replace("\"settings\"","\"settings\",\"app\":\"volume\""))==reject)
+    assert(translate(done.replace("tc_000002","tc_000002x"))=="")
+    assert(translate("$done\n{")=="")
+}
+pub fn main()->u8{
+    provide {std.sys.Host} {
+        let b=std.bytes.Bytes.new()
+        let data=try{
+            while std.sys.Stdio.read_in(mut b)? > 0 {if b.len()>16384{return 3}}
+            b.to_str()?
+        }catch{std.sys.IoError{..}=>return 2,std.Malformed{..}=>return 2}
+        let rows=translate(data)
+        if rows.is_empty(){return 3}
+        std.sys.Stdio.write_out(std.bytes.of_str(rows)) catch {std.sys.IoError{..}=>return 2}
+        0
+    }
+}

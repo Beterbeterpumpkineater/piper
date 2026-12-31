@@ -1,0 +1,7 @@
+mic = false
+system_audio = false
+play_audio = false
+speak_labels = false
+hyprland_bindings = false
+auto_connect = false
+wake_word = false

@@ -1,0 +1,1 @@
+Package{name:"piperqa",entry:"piperqa.main",caps:[.Stdio,.Env,.Clock]}

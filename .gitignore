@@ -1,0 +1,14 @@
+.blood/
+**/.blood/
+__pycache__/
+*.pyc
+*.log
+.env*
+.venv/
+piper/permit
+piper/skydive-intent
+piper/mb_assets/piper-minicpm-offline-01/route
+piper/mb_assets/piper-unified-07/permit
+piper/mb_assets/piper-unified-07/skydive-intent
+piper-unified-acceptance-01/qa
+skydive-intent/skydive-intent

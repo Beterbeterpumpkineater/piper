@@ -1,0 +1,63 @@
+namespace skydiveintent
+// No model text is executed. A local request can only grant its own action.
+// The model sees choices, not this expected answer.
+priv fn permitted(p:str)->str{
+    if p=="switch to settings" || p=="show system preferences"{return "open settings"}
+    if p=="focus the mixer on the right" || p=="switch to volume control" || p=="focus the audio mixer" || p=="bring the audio mixer on the right into focus"{return "open volume control"}
+    if p=="move settings to the next workspace" || p=="send system preferences down one desktop"{return "move settings to the next workspace"}
+    if p=="move settings back" || p=="restore system preferences"{return "move settings back"}
+    ""
+}
+priv fn eligible(p:str)->bool{
+    if p.is_empty() || p.len()>120 || p.starts_with(" ") || p.ends_with(" "){return false}
+    for i in 0..p.len(){if p.byte(i)<32 || p.byte(i)>126{return false}}
+    true
+}
+priv fn reply(p:str,tag:str,line:str)->str{
+    let expected=permitted(p)
+    if !eligible(p) || tag.is_empty(){return ""}
+    if line=="[SKYDIVE TEXT] PIPER $tag stop"{return "stop"}
+    for choice in ["open settings","open volume control","move settings to the next workspace","move settings back"]{
+        if (expected.is_empty() || expected==choice) && line=="[SKYDIVE TEXT] PIPER $tag $choice"{return choice.clone()}
+    }
+    ""
+}
+test "one exact text1 reply, no capture logs or replay" {
+    let prompt="show system preferences"
+    let tag="73fb61cc127bcdd3 DP-1 18"
+    let good="[SKYDIVE TEXT] PIPER $tag open settings"
+    assert(reply(prompt,tag,good)=="open settings")
+    assert(reply(prompt,tag,"[SKYDIVE TEXT] PIPER $tag stop")=="stop")
+    assert(reply("focus the audio mixer",tag,good)=="")
+    assert(reply("system preferences please",tag,good)=="open settings")
+    assert(reply("line\nbreak",tag,good)=="")
+    assert(reply(prompt,"73fb61cc127bcdd3 DP-1 19",good)=="")
+    assert(reply(prompt,"73fb61cc127bcdd3 DP-2 18",good)=="")
+    assert(reply(prompt,"0000000000000000 DP-1 18",good)=="")
+    assert(reply(prompt,tag,"[LOG] $good")=="")
+    assert(reply(prompt,tag,"$good please")=="")
+    assert(reply(prompt,tag,"$good\n$good")=="")
+}
+pub fn main()->u8{
+    provide {std.sys.Host} {
+        let a=std.os.args()
+        if a.len()!=2{return 2}
+        let b=std.bytes.Bytes.new()
+        let line=try{
+            while std.sys.Stdio.read_in(mut b)? > 0 {if b.len()>320{return 3}}
+            b.to_str()?
+        }catch{std.sys.IoError{..}=>return 2,std.Malformed{..}=>return 2}
+        if a[0]=="eligible"{
+            if !eligible(line){return 3}
+            return 0
+        }
+        if a[0]!="reply"{return 2}
+        let i:u64=0
+        while i<line.len() && line.byte(i)!=10{i=i+1}
+        if i>=line.len(){return 3}
+        let action=reply(line[0..i],a[1],line[i+1..line.len()])
+        if action.is_empty(){return 3}
+        std.sys.Stdio.write_out(std.bytes.of_str(action)) catch {std.sys.IoError{..}=>return 2}
+        0
+    }
+}
